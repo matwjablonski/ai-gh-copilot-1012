@@ -1,0 +1,13 @@
+name: taskflow
+
+services:
+  taskflow:
+    build: .
+    image: taskflow:local
+    ports:
+      - "8080:8080"
+    volumes:
+      - taskflow-data:/app/data
+
+volumes:
+  taskflow-data:
