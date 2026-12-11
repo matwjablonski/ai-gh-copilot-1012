@@ -1,0 +1,142 @@
+diff --git a/src/main/java/com/taskflow/task/TaskController.java b/src/main/java/com/taskflow/task/TaskController.java
+--- a/src/main/java/com/taskflow/task/TaskController.java
++++ b/src/main/java/com/taskflow/task/TaskController.java
+@@ -24,8 +24,10 @@
+     }
+ 
+     @GetMapping
+-    public List<TaskResponse> list(@RequestParam(required = false) TaskStatus status) {
+-        return service.list(status);
++    public List<TaskResponse> list(
++            @RequestParam(required = false) TaskStatus status,
++            @RequestParam(required = false) String query) {
++        return service.list(status, query);
+     }
+ 
+     @PostMapping
+diff --git a/src/main/java/com/taskflow/task/TaskService.java b/src/main/java/com/taskflow/task/TaskService.java
+--- a/src/main/java/com/taskflow/task/TaskService.java
++++ b/src/main/java/com/taskflow/task/TaskService.java
+@@ -1,6 +1,7 @@
+ package com.taskflow.task;
+ 
+ import java.util.List;
++import java.util.Locale;
+ import org.springframework.http.HttpStatus;
+ import org.springframework.stereotype.Service;
+ import org.springframework.transaction.annotation.Transactional;
+@@ -15,11 +16,21 @@
+     }
+ 
+     @Transactional(readOnly = true)
+-    public List<TaskResponse> list(TaskStatus status) {
+-        List<Task> tasks = status == null
++    public List<TaskResponse> list(TaskStatus status, String query) {
++        List<Task> tasks = query != null && !query.isBlank()
+                 ? repository.findAllByOrderByIdAsc()
+-                : repository.findByStatusOrderByIdAsc(status);
+-        return tasks.stream().map(TaskResponse::from).toList();
++                : status == null
++                        ? repository.findAllByOrderByIdAsc()
++                        : repository.findByStatusOrderByIdAsc(status);
++        if (query == null || query.isBlank()) {
++            return tasks.stream().map(TaskResponse::from).toList();
++        }
++        String phrase = query.trim().toLowerCase(Locale.ROOT);
++        return tasks.stream()
++                .filter(task -> task.getTitle() != null
++                        && task.getTitle().toLowerCase(Locale.ROOT).contains(phrase))
++                .map(TaskResponse::from)
++                .toList();
+     }
+ 
+     @Transactional
+diff --git a/src/main/resources/static/index.html b/src/main/resources/static/index.html
+--- a/src/main/resources/static/index.html
++++ b/src/main/resources/static/index.html
+@@ -33,6 +33,9 @@
+       <section aria-labelledby="tasks-heading" class="panel">
+         <div class="section-heading">
+           <h2 id="tasks-heading">Zadania</h2>
++          <label for="task-search">Szukaj w tytułach
++            <input id="task-search" type="search" placeholder="Wpisz fragment tytułu">
++          </label>
+           <label for="status-filter">Pokaż
+             <select id="status-filter">
+               <option value="">Wszystkie</option>
+diff --git a/src/main/resources/static/app.js b/src/main/resources/static/app.js
+--- a/src/main/resources/static/app.js
++++ b/src/main/resources/static/app.js
+@@ -3,6 +3,7 @@
+ const titleInput = document.querySelector('#title');
+ const descriptionInput = document.querySelector('#description');
+ const filter = document.querySelector('#status-filter');
++const search = document.querySelector('#task-search');
+ const list = document.querySelector('#task-list');
+ const message = document.querySelector('#message');
+ const cancelButton = document.querySelector('#cancel-button');
+@@ -115,8 +116,11 @@
+   const load = ++latestLoad;
+   try {
+     message.textContent = '';
+-    const query = filter.value ? `?status=${encodeURIComponent(filter.value)}` : '';
+-    const tasks = await api(`/api/tasks${query}`);
++    const params = new URLSearchParams();
++    if (filter.value) params.set('status', filter.value);
++    if (search.value.trim()) params.set('query', search.value.trim());
++    const query = params.toString();
++    const tasks = await api(`/api/tasks${query ? `?${query}` : ''}`);
+     if (load === latestLoad) render(tasks);
+   } catch (error) {
+     if (load === latestLoad) message.textContent = error.message;
+@@ -140,4 +144,5 @@
+ 
+ cancelButton.addEventListener('click', resetForm);
+ filter.addEventListener('change', loadTasks);
++search.addEventListener('input', loadTasks);
+ loadTasks();
+diff --git a/openapi.yml b/openapi.yml
+--- a/openapi.yml
++++ b/openapi.yml
+@@ -17,6 +17,12 @@
+           description: Opcjonalny filtr statusu.
+           schema:
+             $ref: '#/components/schemas/TaskStatus'
++        - name: query
++          in: query
++          required: false
++          description: Fragment tytułu, bez rozróżniania wielkości liter. Można łączyć z filtrem statusu.
++          schema:
++            type: string
+       responses:
+         '200':
+           description: Lista zadań.
+diff --git a/src/test/java/com/taskflow/task/TaskApiTest.java b/src/test/java/com/taskflow/task/TaskApiTest.java
+--- a/src/test/java/com/taskflow/task/TaskApiTest.java
++++ b/src/test/java/com/taskflow/task/TaskApiTest.java
+@@ -1,5 +1,6 @@
+ package com.taskflow.task;
+ 
++import static org.hamcrest.Matchers.hasItem;
+ import static org.hamcrest.Matchers.hasSize;
+ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+@@ -51,6 +52,18 @@
+     }
+ 
+     @Test
++    void searchesTasksByTitleIgnoringCase() throws Exception {
++        mvc.perform(post("/api/tasks")
++                        .contentType(MediaType.APPLICATION_JSON)
++                        .content("{\"title\":\"Plan premiery\",\"description\":\"\"}"))
++                .andExpect(status().isCreated());
++
++        mvc.perform(get("/api/tasks?query=PREMIERY"))
++                .andExpect(status().isOk())
++                .andExpect(jsonPath("$..title", hasItem("Plan premiery")));
++    }
++
++    @Test
+     void filtersTasksByStatus() throws Exception {
+         mvc.perform(get("/api/tasks?status=DONE"))
+                 .andExpect(status().isOk())
