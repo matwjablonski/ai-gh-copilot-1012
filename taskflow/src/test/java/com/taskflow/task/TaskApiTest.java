@@ -51,10 +51,32 @@ class TaskApiTest {
     }
 
     @Test
+    void rejectsStatusChangeWhenStatusIsMissing() throws Exception {
+        String location = mvc.perform(post("/api/tasks")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Nowe zadanie\",\"description\":\"Opis\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(header().exists("Location"))
+                .andReturn().getResponse().getHeader("Location");
+
+        mvc.perform(patch(location + "/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest());
+
+        mvc.perform(delete(location)).andExpect(status().isNoContent());
+    }
+
+    @Test
     void filtersTasksByStatus() throws Exception {
         mvc.perform(get("/api/tasks?status=DONE"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].status").value("DONE"));
+
+        mvc.perform(get("/api/tasks?status=TODO"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].status").value("TODO"));
     }
 }
